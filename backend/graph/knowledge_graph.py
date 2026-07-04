@@ -235,9 +235,14 @@ class KnowledgeGraph:
             logger.info("No candidates for relationship inference (graph is empty or has 1 node)")
             return []
 
+        new_node = self._graph.nodes.get(new_doc_id, {})
+        relationship_context = (
+            f"{new_node.get('doc_type', '')} {new_node.get('label', '')}. "
+            f"{new_doc_summary}"
+        )
         relationships = infer_relationships(
             new_doc_id=new_doc_id,
-            new_doc_summary=new_doc_summary,
+            new_doc_summary=relationship_context,
             candidates=candidates,
             model=model,
             ollama_host=ollama_host,

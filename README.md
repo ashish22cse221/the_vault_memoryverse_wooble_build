@@ -1,127 +1,108 @@
 # MemoryVerse AI
 
-An AI-powered Digital Identity System that ingests personal documents (certificates, resumes, project reports, internship letters, portfolios) and organizes, categorizes, connects, and makes them searchable via natural language.
+> Your files are fragments. Here, they become a story.
 
----
+MemoryVerse is an AI-powered digital identity system for students. It converts scattered certificates, resumes, project reports, internship letters, portfolios, and achievements into a structured, connected, and naturally searchable personal knowledge repository—while preserving every original file.
 
-## Features
+## Run the demo
 
-- **Document Ingestion**: Upload PDFs, DOCX files, images (OCR), or scrape URLs
-- **AI Extraction**: Automatically extracts structured metadata (type, title, date, organization, skills) using a local LLM via Ollama
-- **Semantic Search**: Vector embeddings stored in Chroma for fast similarity search
-- **Knowledge Graph**: Automatically infers relationships between documents and visualizes them
-- **Timeline View**: Interactive plotly chart showing your document history
-- **RAG Chat**: Ask natural language questions about your document collection
+### Windows: one click
 
----
+Double-click **`start_memoryverse.bat`**. On the first run it creates an isolated environment, installs the required packages, starts the API, and opens the interface.
 
-## Tech Stack
+The vault starts empty. Select multiple files in **Add evidence**, upload them as one batch, then ask questions across the combined evidence.
 
-| Component | Library |
-|-----------|---------|
-| PDF Parsing | PyMuPDF (fitz) |
-| DOCX Parsing | python-docx |
-| OCR | pytesseract + Tesseract |
-| LLM | Ollama (llama3.1:8b or qwen2.5:7b) |
-| Embeddings | sentence-transformers |
-| Vector DB | ChromaDB |
-| Knowledge Graph | NetworkX + pyvis |
-| Metadata Store | SQLite |
-| Backend API | FastAPI |
-| Frontend | Streamlit |
-| Timelines | Plotly |
+No API key, Ollama installation, or model download is required.
 
----
+### Manual
 
-## Setup
-
-### 1. Prerequisites
-
-- Python 3.10+
-- [Ollama](https://ollama.ai/) installed and running
-- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) installed (for image OCR)
-
-### 2. Pull an Ollama model
-
-```bash
-ollama pull llama3.1:8b
-# or
-ollama pull qwen2.5:7b
+```powershell
+python -m venv venv
+venv\Scripts\python -m pip install -r requirements.txt
+venv\Scripts\python run_backend.py
 ```
 
-### 3. Install Python dependencies
+In a second terminal:
 
-```bash
-pip install -r requirements.txt
+```powershell
+venv\Scripts\python run_frontend.py
 ```
 
-### 4. Start the backend
+Open `http://127.0.0.1:8501`. API documentation is at `http://127.0.0.1:8000/docs`.
 
-```bash
-cd backend
-uvicorn main:app --reload --port 8000
+## The defining demo
+
+1. Open **Ask your vault**.
+2. Ask: `Which documents prove my machine learning experience?`
+3. Show the grounded answer, semantic scores, and cited evidence.
+4. Open **Connections** to show how a certification leads to a project, internship, and achievement.
+5. Open **Evidence library** and download the untouched original.
+
+The moment is simple: **“I never have to search through folders again.”**
+
+## What is implemented
+
+| Challenge module | Implementation |
+|---|---|
+| AI data ingestion | PDF, DOCX, TXT/Markdown, images with OCR, and public URLs |
+| Intelligent categorization | Hybrid NLP classification into Projects, Skills, Certifications, Internships, Achievements, and Academics |
+| Entity extraction | Dates, organizations, skills, titles, summaries, and related entities |
+| Relationship engine | Explainable knowledge graph with relation type, reasoning, and confidence |
+| Digital journey | Automatically extracted and ordered visual timeline |
+| Smart retrieval | Semantic vector search, graph expansion, grounded generation, and source citations |
+| Original preservation | Immutable local originals with direct download from every result |
+| Privacy | Local SQLite, local Chroma vector database, and no required cloud service |
+
+## AI workflow
+
+```mermaid
+flowchart LR
+    A["Original evidence<br>PDF · DOCX · Image · URL"] --> B["Parsing & OCR"]
+    B --> C["Hybrid NLP / optional local LLM"]
+    C --> D["Structured identity facts"]
+    D --> E["SQLite metadata"]
+    D --> F["384-d semantic embedding"]
+    D --> G["Knowledge graph"]
+    F --> H["Chroma vector search"]
+    G --> I["Graph expansion"]
+    H --> J["Grounded RAG answer"]
+    I --> J
+    J --> K["Answer + citations + original"]
 ```
 
-### 5. Start the frontend
+The default `MemoryHash-384` embedding layer is deterministic and local, so the evaluator never waits for a multi-gigabyte model download. Set `MEMORYVERSE_USE_OLLAMA=1` to enhance extraction and answer synthesis through a local Ollama model; if it is unavailable, the grounded offline path remains functional.
 
-```bash
-cd frontend
-streamlit run app.py
-```
+## Technical design
 
-Open your browser at `http://localhost:8501`
+- **Frontend:** Streamlit + Plotly
+- **API:** FastAPI + Pydantic
+- **Metadata:** SQLite
+- **Vector database:** ChromaDB
+- **Embeddings:** local 384-dimensional semantic feature hashing
+- **Knowledge mapping:** NetworkX directed graph
+- **Document intelligence:** deterministic NLP with optional Ollama enhancement
+- **Parsers:** PyMuPDF, python-docx, Tesseract OCR, BeautifulSoup
 
----
+## API surface
 
-## Directory Structure
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/ingest` | Understand and index an uploaded original |
+| `POST` | `/ingest/url` | Ingest a public portfolio link |
+| `GET` | `/documents` | List structured evidence |
+| `GET` | `/documents/{id}/download` | Retrieve the original file |
+| `GET` | `/search/semantic?q=` | Vector similarity search |
+| `POST` | `/query/json` | RAG answer with citations |
+| `GET` | `/graph` | Identity knowledge graph |
+| `GET` | `/timeline` | Chronological journey |
+| `GET` | `/profile` | Aggregated identity intelligence |
 
-```
-MemoryVerse_AI/
-├── requirements.txt
-├── README.md
-├── .gitignore
-├── data/
-│   ├── originals/          # Uploaded files stored here
-│   └── memoryverse.db      # SQLite database (auto-created)
-├── backend/
-│   ├── main.py             # FastAPI application
-│   ├── models.py           # Pydantic models & SQLite schema
-│   ├── ingestion/
-│   │   ├── parsers.py      # PDF, DOCX, OCR, URL parsers
-│   │   └── extractor.py    # LLM extraction via Ollama
-│   ├── storage/
-│   │   ├── database.py     # SQLite CRUD operations
-│   │   └── vector_store.py # Chroma vector embeddings
-│   ├── graph/
-│   │   └── knowledge_graph.py  # NetworkX graph engine
-│   └── query/
-│       └── rag_engine.py   # RAG query pipeline
-├── frontend/
-│   └── app.py              # Streamlit UI (4 tabs)
-└── sample_docs/
-    └── README.md           # Instructions for sample documents
-```
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system decisions and [THOUGHT_PROCESS.md](THOUGHT_PROCESS.md) for the submission narrative.
 
----
+## Privacy and production path
 
-## API Endpoints
+This prototype is local and single-user. A production deployment should add authentication, per-user tenant isolation, encrypted object storage, malware scanning, background ingestion queues, OCR confidence review, consent controls, and deletion/audit workflows.
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/ingest` | Upload file or provide URL |
-| GET | `/documents` | List all documents |
-| GET | `/documents/{id}` | Get single document |
-| GET | `/graph` | Get graph data (nodes + edges) |
-| GET | `/graph/export` | Get interactive pyvis HTML |
-| POST | `/query` | RAG natural language query |
-| GET | `/timeline` | Documents sorted by date |
+## License
 
----
-
-## Configuration
-
-Edit `backend/main.py` to change:
-- `OLLAMA_MODEL` — switch between llama3.1:8b and qwen2.5:7b
-- `EMBED_MODEL` — switch embedding model
-- `DB_PATH` — SQLite database location
-- `CHROMA_PATH` — Chroma persistence directory
+Built as an educational prototype for the Wooble Digital Identity challenge.

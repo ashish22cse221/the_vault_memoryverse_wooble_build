@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,6 +16,8 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse
+from collections import Counter
 
 from backend.graph.knowledge_graph import KnowledgeGraph
 from backend.ingestion.extractor import extract_structured_data
@@ -44,6 +47,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
+logging.getLogger("chromadb.telemetry").setLevel(logging.CRITICAL)
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -63,6 +67,22 @@ PYVIS_OUTPUT: str = str(
 # ---------------------------------------------------------------------------
 knowledge_graph = KnowledgeGraph()
 rag_engine: RAGEngine | None = None
+
+def _reindex_existing_records() -> None:
+    """Keep the vector index aligned with SQLite across embedding upgrades."""
+    for doc in get_all_documents():
+        data = doc.get("extracted_json") or {}
+        embed_and_store(
+            doc_id=doc["id"],
+            title=doc.get("title", "Untitled"),
+            summary=data.get("summary", "") if isinstance(data, dict) else "",
+            skills=data.get("skills", []) if isinstance(data, dict) else [],
+            metadata={
+                "doc_type": doc.get("doc_type", ""),
+                "organization": doc.get("organization") or "",
+                "date": doc.get("issue_date") or "",
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +119,11 @@ async def lifespan(app: FastAPI):
         )
     except Exception as exc:
         logger.error("RAG engine init failed: %s", exc)
+
+    try:
+        _reindex_existing_records()
+    except Exception as exc:
+        logger.warning("Vector reindex skipped: %s", exc)
 
     stats = knowledge_graph.stats()
     logger.info(
@@ -262,6 +287,35 @@ async def ingest_file(file: UploadFile = File(...)) -> IngestResponse:
     )
 
 
+@app.post("/ingest/batch", tags=["Ingestion"])
+async def ingest_batch(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    """Ingest multiple originals in one request and index them as one journey."""
+    if not files:
+        raise HTTPException(status_code=422, detail="Select at least one file.")
+    if len(files) > 25:
+        raise HTTPException(status_code=422, detail="A batch can contain at most 25 files.")
+
+    results: list[dict[str, Any]] = []
+    failures: list[dict[str, str]] = []
+    for file in files:
+        try:
+            response = await ingest_file(file)
+            results.append(response.model_dump())
+        except HTTPException as exc:
+            failures.append({"filename": file.filename or "unknown", "error": str(exc.detail)})
+
+    if not results:
+        raise HTTPException(status_code=422, detail={"message": "No files could be ingested.", "failures": failures})
+
+    return {
+        "message": f"Understood {len(results)} file{'s' if len(results) != 1 else ''}.",
+        "processed": len(results),
+        "failed": len(failures),
+        "documents": results,
+        "failures": failures,
+    }
+
+
 @app.post("/ingest/url", response_model=IngestResponse, tags=["Ingestion"])
 def ingest_url(request: IngestURLRequest) -> IngestResponse:
     """Scrape a public URL and ingest its content."""
@@ -299,6 +353,21 @@ def get_single_document(doc_id: int) -> dict[str, Any]:
     if doc is None:
         raise HTTPException(status_code=404, detail=f"Document {doc_id} not found.")
     return doc
+
+
+@app.get("/documents/{doc_id}/download", tags=["Documents"])
+def download_document(doc_id: int):
+    doc = get_document(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    file_path = doc.get("file_path")
+    if not file_path or str(file_path).startswith(("http://", "https://")):
+        raise HTTPException(status_code=404, detail="This record does not have a local original.")
+    path = Path(file_path).resolve()
+    originals = Path(ORIGINALS_DIR).resolve()
+    if originals not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Original file is unavailable.")
+    return FileResponse(path, filename=path.name)
 
 
 @app.delete("/documents/{doc_id}", tags=["Documents"])
@@ -366,7 +435,14 @@ def query_json(body: dict[str, str]) -> QueryResponse:
 
 @app.get("/timeline", tags=["Timeline"])
 def get_timeline() -> list[dict[str, Any]]:
-    return get_documents_for_timeline()
+    items = get_documents_for_timeline()
+
+    def timeline_key(item: dict[str, Any]) -> tuple[int, str]:
+        date = item.get("issue_date") or ""
+        match = re.search(r"(?:19|20)\d{2}", date)
+        return (int(match.group()) if match else 0, date)
+
+    return sorted(items, key=timeline_key)
 
 
 # ── Semantic search ───────────────────────────────────────────────────────────
@@ -376,3 +452,30 @@ def semantic_search_endpoint(q: str, top_k: int = 5) -> list[dict[str, Any]]:
     if not q.strip():
         raise HTTPException(status_code=422, detail="Query 'q' cannot be empty.")
     return semantic_search(q, top_k=min(top_k, 20))
+
+
+@app.get("/profile", tags=["Insights"])
+def profile() -> dict[str, Any]:
+    documents = get_all_documents()
+    type_counts = Counter(doc.get("doc_type", "Other") for doc in documents)
+    skill_counts: Counter[str] = Counter()
+    organizations: Counter[str] = Counter()
+    for doc in documents:
+        data = doc.get("extracted_json") or {}
+        if isinstance(data, dict):
+            skill_counts.update(data.get("skills", []))
+        if doc.get("organization"):
+            organizations[doc["organization"]] += 1
+    years = [
+        int(match.group()) for doc in documents
+        if (match := re.search(r"(?:19|20)\d{2}", doc.get("issue_date") or ""))
+    ]
+    return {
+        "identity_strength": min(100, 35 + len(documents) * 5 + len(skill_counts) * 2 + knowledge_graph.stats()["edge_count"]),
+        "documents": len(documents),
+        "relationships": knowledge_graph.stats()["edge_count"],
+        "skills": [{"name": name, "evidence": count} for name, count in skill_counts.most_common(12)],
+        "categories": dict(type_counts),
+        "organizations": [{"name": name, "records": count} for name, count in organizations.most_common(5)],
+        "journey_span": f"{min(years)}–{max(years)}" if years else "Building",
+    }

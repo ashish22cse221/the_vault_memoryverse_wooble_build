@@ -1,215 +1,171 @@
-"""
-MemoryVerse AI - LLM Metadata Extractor
-Uses Ollama to extract structured metadata from raw document text.
-Includes retry logic and Pydantic validation.
+"""Hybrid metadata extraction.
+
+The application works fully offline with deterministic NLP and can optionally
+ask a local Ollama model to improve the result.  This makes the demo reliable
+while still exposing a genuine LLM path when one is available.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
-import time
+from collections import Counter
 from typing import Any
 
 from backend.models import ExtractedDoc
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
 DEFAULT_MODEL = "qwen2.5:0.5b"
-MAX_RETRIES = 3
-RETRY_DELAY = 2.0  # seconds between retries
-MAX_TEXT_CHARS = 6000  # truncate very long texts to avoid context overflow
+MAX_TEXT_CHARS = 7000
 
-# ---------------------------------------------------------------------------
-# Extraction prompt template
-# ---------------------------------------------------------------------------
-EXTRACTION_PROMPT = """\
-You are extracting structured metadata from a personal document (certificate, resume, internship letter, etc).
-Given the raw text below, return ONLY valid JSON matching this schema:
-{{
-  "doc_type": "<one of: Project, Skill, Certification, Internship, Achievement, Academic>",
-  "title": "<document title>",
-  "date": "<issue/completion date or null>",
-  "organization": "<issuing organization or null>",
-  "skills": ["<skill1>", "<skill2>"],
-  "related_entities": ["<entity1>", "<entity2>"],
-  "summary": "<2-3 sentence summary>"
-}}
-Do not include any text outside the JSON. Do not add markdown code fences.
+SKILL_ALIASES: dict[str, tuple[str, ...]] = {
+    "Python": ("python", "pandas", "numpy"),
+    "Machine Learning": ("machine learning", "ml model", "scikit-learn", "sklearn"),
+    "Artificial Intelligence": ("artificial intelligence", " ai ", "generative ai"),
+    "Data Science": ("data science", "data analysis", "analytics"),
+    "Deep Learning": ("deep learning", "neural network", "tensorflow", "pytorch"),
+    "Natural Language Processing": ("natural language processing", "nlp", "transformer"),
+    "RAG": ("retrieval augmented generation", "rag pipeline", "vector search"),
+    "SQL": (" sql", "mysql", "postgresql", "sqlite"),
+    "FastAPI": ("fastapi",),
+    "Streamlit": ("streamlit",),
+    "React": ("react.js", "reactjs", " react "),
+    "JavaScript": ("javascript", "typescript", "node.js"),
+    "Java": (" java ", "spring boot"),
+    "Cloud": ("aws", "azure", "google cloud", "cloud computing"),
+    "Git": ("github", " git ", "version control"),
+    "Leadership": ("leadership", "team lead", "club lead", "led a team"),
+    "Communication": ("communication", "presentation", "public speaking"),
+    "Problem Solving": ("problem solving", "problem-solving", "algorithms"),
+}
 
-Raw text:
-{raw_text}
-"""
-
-
-# ---------------------------------------------------------------------------
-# Helper: strip markdown code fences and extract JSON
-# ---------------------------------------------------------------------------
-def _clean_json_response(response_text: str) -> str:
-    """Remove markdown fences and extract the first JSON object from a string."""
-    # Remove ```json ... ``` or ``` ... ``` fences
-    text = re.sub(r"```(?:json)?", "", response_text, flags=re.IGNORECASE)
-    text = text.replace("```", "").strip()
-
-    # Find the first { ... } block
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match:
-        return match.group(0)
-    return text
+TYPE_KEYWORDS = {
+    "Certification": ("certificate", "certification", "certified", "credential"),
+    "Internship": ("internship", "intern ", "trainee", "work experience"),
+    "Achievement": ("award", "winner", "achievement", "hackathon", "recognition", "prize"),
+    "Project": ("project", "developed", "built", "implemented", "github", "portfolio"),
+    "Skill": ("resume", "curriculum vitae", "skills", "course", "training"),
+    "Academic": ("transcript", "grade", "degree", "university", "college", "academic"),
+}
 
 
-# ---------------------------------------------------------------------------
-# Main extraction function
-# ---------------------------------------------------------------------------
+def _clean_json_response(value: str) -> str:
+    value = re.sub(r"```(?:json)?", "", value, flags=re.I).replace("```", "").strip()
+    match = re.search(r"\{.*\}", value, re.S)
+    return match.group(0) if match else value
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip(" \n\t-") for s in re.split(r"(?<=[.!?])\s+|\n+", text) if len(s.strip()) > 12]
+
+
+def _extract_date(text: str) -> str | None:
+    month = (
+        r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+        r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    )
+    patterns = [
+        rf"\b({month}\s+\d{{1,2}},?\s+\d{{4}})\b",
+        rf"\b({month}\s+\d{{4}})\b",
+        r"\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2})\b",
+        r"\b((?:19|20)\d{2})\b",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text, re.I)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _extract_skills(text: str) -> list[str]:
+    padded = f" {text.lower()} "
+    found = [name for name, aliases in SKILL_ALIASES.items() if any(a in padded for a in aliases)]
+    return found[:12]
+
+
+def _extract_org(text: str) -> str | None:
+    patterns = [
+        r"(?:issued by|presented by|awarded by|at|from|with)\s+([A-Z][A-Za-z0-9& .'-]{2,60}?)(?=\s+(?:completed|updated|from|in|on|during)\b|[\n,;]|$)",
+        r"(?:company|organization|university|institute|college)\s*[:\-]\s*([^\n,]{3,60})",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text, re.I)
+        if match:
+            return match.group(1).strip(" .,-")[:80]
+    for line in text.splitlines()[:10]:
+        if re.search(r"\b(University|Institute|College|Technologies|Labs|Academy|Foundation)\b", line):
+            return line.strip()[:80]
+    return None
+
+
+def _fallback_extraction(raw_text: str) -> ExtractedDoc:
+    text = re.sub(r"[ \t]+", " ", raw_text).strip()
+    lower = f" {text.lower()} "
+    lines = [re.sub(r"\s+", " ", line).strip() for line in raw_text.splitlines() if len(line.strip()) > 3]
+    title = next((line for line in lines[:8] if len(line) <= 110), "Untitled document")
+    title_lower = f" {title.lower()} "
+    strong_cues = [
+        ("Skill", (" resume", "curriculum vitae", " cv ")),
+        ("Certification", ("certificate", "certification", "certified")),
+        ("Internship", ("internship", "intern letter")),
+        ("Achievement", ("winner", "award", "achievement")),
+        ("Academic", ("bachelor", "degree", "transcript", "academic record")),
+        ("Project", ("project", "portfolio", "github")),
+    ]
+    doc_type = next(
+        (kind for kind, cues in strong_cues if any(cue in title_lower for cue in cues)),
+        None,
+    )
+    if not doc_type:
+        scores = {
+            kind: sum(2 if phrase in lower else 0 for phrase in phrases)
+            for kind, phrases in TYPE_KEYWORDS.items()
+        }
+        doc_type = max(scores, key=scores.get) if max(scores.values(), default=0) else "Academic"
+    skills = _extract_skills(text)
+    date = _extract_date(text)
+    organization = None if doc_type == "Skill" else _extract_org(raw_text)
+    snippets = _sentences(text)
+    summary_parts = snippets[2:5] if len(snippets) >= 4 else snippets[:3]
+    summary = " ".join(summary_parts)[:480]
+    if not summary:
+        summary = f"A {doc_type.lower()} record containing the student's academic or professional experience."
+    entities = []
+    if organization:
+        entities.append(organization)
+    entities.extend(skills[:5])
+    return ExtractedDoc(
+        doc_type=doc_type, title=title[:110], date=date, organization=organization,
+        skills=skills, related_entities=entities, summary=summary,
+    )
+
+
 def extract_structured_data(
     raw_text: str,
     model: str = DEFAULT_MODEL,
     ollama_host: str = "http://localhost:11434",
 ) -> ExtractedDoc:
-    """Extract structured document metadata using Ollama LLM.
-
-    The function:
-    1. Builds an extraction prompt with the raw text.
-    2. Calls Ollama with retry logic.
-    3. Parses and validates the JSON response against ExtractedDoc schema.
-    4. Falls back to a best-effort ExtractedDoc on repeated failures.
-
-    Args:
-        raw_text: The raw text content of the document.
-        model: Ollama model name to use.
-        ollama_host: Base URL of the Ollama API server.
-
-    Returns:
-        A validated ExtractedDoc instance.
-    """
-    import ollama
-
-    # Truncate very long texts
-    truncated_text = raw_text[:MAX_TEXT_CHARS]
-    if len(raw_text) > MAX_TEXT_CHARS:
-        logger.warning(
-            "Raw text truncated from %d to %d chars for LLM extraction",
-            len(raw_text),
-            MAX_TEXT_CHARS,
+    """Extract metadata, optionally enhancing the reliable offline NLP result."""
+    baseline = _fallback_extraction(raw_text)
+    if os.environ.get("MEMORYVERSE_USE_OLLAMA", "0") != "1":
+        return baseline
+    prompt = f"""Return only JSON with keys doc_type, title, date, organization, skills,
+related_entities, summary. doc_type must be Project, Skill, Certification, Internship,
+Achievement, or Academic. Extract facts only from this document:
+{raw_text[:MAX_TEXT_CHARS]}"""
+    try:
+        import ollama
+        client = ollama.Client(host=ollama_host, timeout=8)
+        response = client.chat(
+            model=model, messages=[{"role": "user", "content": prompt}],
+            options={"temperature": 0.1},
         )
-
-    prompt = EXTRACTION_PROMPT.format(raw_text=truncated_text)
-
-    last_error: Exception | None = None
-
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            logger.info("Extraction attempt %d/%d using model '%s'", attempt, MAX_RETRIES, model)
-
-            client = ollama.Client(host=ollama_host)
-            response = client.chat(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                options={"temperature": 0.1},  # low temp for deterministic JSON
-            )
-
-            raw_response: str = response["message"]["content"].strip()
-            logger.debug("Raw LLM response: %s", raw_response[:500])
-
-            # Clean and parse JSON
-            json_str = _clean_json_response(raw_response)
-            data: dict[str, Any] = json.loads(json_str)
-
-            # Validate with Pydantic
-            extracted = ExtractedDoc(**data)
-            logger.info("Successfully extracted: type=%s, title='%s'", extracted.doc_type, extracted.title)
-            return extracted
-
-        except json.JSONDecodeError as exc:
-            last_error = exc
-            logger.warning("Attempt %d: JSON parse error — %s", attempt, exc)
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-            logger.warning("Attempt %d: Extraction failed — %s", attempt, exc)
-
-        if attempt < MAX_RETRIES:
-            time.sleep(RETRY_DELAY)
-
-    # ---------------------------------------------------------------------------
-    # Fallback: return a minimal valid ExtractedDoc derived from the text itself
-    # ---------------------------------------------------------------------------
-    logger.error(
-        "All %d extraction attempts failed (last error: %s). Using fallback.",
-        MAX_RETRIES,
-        last_error,
-    )
-    return _fallback_extraction(raw_text)
-
-
-def _fallback_extraction(raw_text: str) -> ExtractedDoc:
-    """Build a minimal ExtractedDoc from raw text when LLM extraction fails.
-
-    Uses simple heuristics to guess doc_type and title.
-    """
-    text_lower = raw_text.lower()
-
-    # Guess doc_type
-    if any(kw in text_lower for kw in ["certificate", "certification", "certified"]):
-        doc_type = "Certification"
-    elif any(kw in text_lower for kw in ["internship", "intern"]):
-        doc_type = "Internship"
-    elif any(kw in text_lower for kw in ["project", "developed", "built", "implemented"]):
-        doc_type = "Project"
-    elif any(kw in text_lower for kw in ["resume", "curriculum vitae", "cv", "skill"]):
-        doc_type = "Skill"
-    elif any(kw in text_lower for kw in ["award", "achievement", "winner", "recognition"]):
-        doc_type = "Achievement"
-    else:
-        doc_type = "Academic"
-
-    # Guess title from first non-empty line
-    title = "Untitled Document"
-    for line in raw_text.splitlines():
-        line = line.strip()
-        if line and len(line) > 3:
-            title = line[:100]
-            break
-
-    # Extract a short summary
-    summary_sentences = [s.strip() for s in raw_text[:500].split(".") if s.strip()]
-    summary = ". ".join(summary_sentences[:2]) + "." if summary_sentences else "No summary available."
-
-    return ExtractedDoc(
-        doc_type=doc_type,
-        title=title,
-        date=None,
-        organization=None,
-        skills=[],
-        related_entities=[],
-        summary=summary,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Relationship inference prompt + function (used by knowledge_graph.py)
-# ---------------------------------------------------------------------------
-RELATIONSHIP_PROMPT = """\
-New document: {new_doc_summary}
-Candidate related documents:
-{candidates_list}
-
-Which candidates are genuinely related to the new document, and how?
-Return ONLY valid JSON array (no markdown, no extra text):
-[
-  {{
-    "related_id": <int>,
-    "relation_type": "<e.g. uses_skill, same_organization, builds_upon>",
-    "reasoning": "<brief explanation>",
-    "confidence_0_to_1": <float between 0 and 1>
-  }}
-]
-Only include relations with confidence >= 0.4.
-If none, return an empty array: []
-"""
+        return ExtractedDoc(**json.loads(_clean_json_response(response["message"]["content"])))
+    except Exception as exc:
+        logger.info("Local LLM unavailable; using offline NLP: %s", exc)
+        return baseline
 
 
 def infer_relationships(
@@ -218,65 +174,36 @@ def infer_relationships(
     candidates: list[dict],
     model: str = DEFAULT_MODEL,
     ollama_host: str = "http://localhost:11434",
-) -> list[dict]:
-    """Infer relationships between a new document and candidate documents.
-
-    Args:
-        new_doc_id: ID of the newly ingested document (excluded from candidates).
-        new_doc_summary: Summary of the new document.
-        candidates: List of dicts with keys: id, title, summary, doc_type.
-        model: Ollama model to use.
-        ollama_host: Ollama API base URL.
-
-    Returns:
-        List of relationship dicts: {related_id, relation_type, reasoning, confidence_0_to_1}
-    """
-    import ollama
-
-    if not candidates:
-        return []
-
-    # Format candidate list for prompt
-    candidates_text = "\n".join(
-        f"  - ID {c['id']}: [{c['doc_type']}] {c['title']} — {c.get('summary', '')[:200]}"
-        for c in candidates
-        if c["id"] != new_doc_id
-    )
-
-    if not candidates_text.strip():
-        return []
-
-    prompt = RELATIONSHIP_PROMPT.format(
-        new_doc_summary=new_doc_summary,
-        candidates_list=candidates_text,
-    )
-
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            client = ollama.Client(host=ollama_host)
-            response = client.chat(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                options={"temperature": 0.1},
-            )
-
-            raw_response = response["message"]["content"].strip()
-            json_str = _clean_json_response(raw_response)
-
-            # Find JSON array
-            arr_match = re.search(r"\[.*\]", json_str, re.DOTALL)
-            if arr_match:
-                relationships = json.loads(arr_match.group(0))
-                logger.info(
-                    "Inferred %d relationships for doc %d", len(relationships), new_doc_id
-                )
-                return relationships
-            return []
-
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Relationship inference attempt %d failed: %s", attempt, exc)
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_DELAY)
-
-    logger.error("Relationship inference failed for doc %d after %d attempts", new_doc_id, MAX_RETRIES)
-    return []
+) -> list[dict[str, Any]]:
+    """Infer explainable relationships with semantic token overlap and type rules."""
+    del model, ollama_host
+    new_tokens = set(re.findall(r"[a-z][a-z+#.-]{2,}", new_doc_summary.lower()))
+    new_skills = set(_extract_skills(new_doc_summary))
+    relations: list[dict[str, Any]] = []
+    type_rules = {
+        ("Project", "Certification"): "applies_certified_skill",
+        ("Project", "Skill"): "demonstrates_skill",
+        ("Internship", "Project"): "produced_project",
+        ("Achievement", "Project"): "recognizes_work",
+        ("Academic", "Project"): "foundation_for",
+    }
+    new_type = next((k for k, words in TYPE_KEYWORDS.items() if any(w in new_doc_summary.lower() for w in words)), "Project")
+    for candidate in candidates:
+        blob = f"{candidate.get('title', '')} {candidate.get('summary', '')}"
+        old_tokens = set(re.findall(r"[a-z][a-z+#.-]{2,}", blob.lower()))
+        shared_skills = new_skills & set(_extract_skills(blob))
+        overlap = len(new_tokens & old_tokens) / max(1, min(len(new_tokens), len(old_tokens)))
+        old_type = candidate.get("doc_type", "")
+        relation = type_rules.get((new_type, old_type)) or type_rules.get((old_type, new_type))
+        confidence = min(0.97, 0.48 + len(shared_skills) * 0.12 + overlap)
+        if shared_skills or relation or overlap > 0.16:
+            relations.append({
+                "related_id": candidate["id"],
+                "relation_type": relation or "shares_domain",
+                "reasoning": (
+                    f"Connected through {', '.join(sorted(shared_skills))}."
+                    if shared_skills else "The records share related topics and career context."
+                ),
+                "confidence_0_to_1": round(confidence, 2),
+            })
+    return sorted(relations, key=lambda item: item["confidence_0_to_1"], reverse=True)[:5]

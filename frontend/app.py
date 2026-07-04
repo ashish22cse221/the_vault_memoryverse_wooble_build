@@ -1,820 +1,379 @@
-"""
-MemoryVerse AI - Streamlit Frontend (Layman-Friendly Redesign)
-A clean, guided UI that any non-technical user can navigate.
-"""
+"""MemoryVerse AI — judge-ready Streamlit experience."""
+
 from __future__ import annotations
+
+import html
 import json
-import time
+from collections import Counter
+from datetime import datetime
 from typing import Any
+
+import plotly.express as px
+import plotly.graph_objects as go
 import requests
 import streamlit as st
 
-# ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="MemoryVerse AI — Your Personal Document Brain",
-    page_icon="🧠",
+    page_title="MemoryVerse AI | Your story, understood",
+    page_icon="◈",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-API_BASE = "http://localhost:8000"
-
-DOC_TYPE_META = {
-    "Project":       {"color": "#4e79a7", "icon": "🔧", "desc": "A project you built or contributed to"},
-    "Skill":         {"color": "#f28e2b", "icon": "⚡", "desc": "A skill, course, or training"},
-    "Certification": {"color": "#e15759", "icon": "🎓", "desc": "A certificate or credential"},
-    "Internship":    {"color": "#76b7b2", "icon": "💼", "desc": "Internship or work experience"},
-    "Achievement":   {"color": "#59a14f", "icon": "🏆", "desc": "An award or recognition"},
-    "Academic":      {"color": "#edc948", "icon": "📚", "desc": "Academic records or transcripts"},
+API = "http://127.0.0.1:8000"
+TYPES = {
+    "Project": ("#7C5CFC", "PRO"),
+    "Skill": ("#06B6D4", "SKL"),
+    "Certification": ("#F59E0B", "CER"),
+    "Internship": ("#10B981", "EXP"),
+    "Achievement": ("#F43F5E", "WIN"),
+    "Academic": ("#3B82F6", "EDU"),
 }
-DOC_TYPES = list(DOC_TYPE_META.keys())
 
-# ── Global CSS ───────────────────────────────────────────────────────────────
-st.markdown("""
+st.markdown(
+    """
 <style>
-/* Import Google Font */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
-html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
-
-/* Hero banner */
-.hero-banner {
-    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
-    border-radius: 16px; padding: 32px 40px; margin-bottom: 24px;
-    border: 1px solid #2a2a5a;
-}
-.hero-title { font-size: 2.4rem; font-weight: 700; color: #e0e0ff; margin: 0; }
-.hero-sub   { font-size: 1.1rem; color: #9999cc; margin-top: 8px; }
-.hero-badge {
-    display:inline-block; background:#0f3460; border:1px solid #4444aa;
-    color:#8888ff; border-radius:20px; padding:4px 14px; font-size:0.8rem;
-    margin-top:12px;
-}
-
-/* Step cards */
-.step-card {
-    background: #1e1e3a; border-radius: 12px; padding: 20px;
-    border-left: 4px solid #4e79a7; margin-bottom: 12px;
-    transition: transform 0.2s;
-}
-.step-card:hover { transform: translateX(4px); }
-.step-number {
-    font-size: 1.8rem; font-weight: 800; color: #4e79a7;
-    line-height: 1; margin-bottom: 6px;
-}
-.step-title { font-size: 1rem; font-weight: 600; color: #e0e0ff; }
-.step-desc  { font-size: 0.85rem; color: #9999bb; margin-top: 4px; }
-
-/* Doc type pill */
-.doc-pill {
-    display: inline-block; border-radius: 20px; padding: 3px 12px;
-    font-size: 0.78rem; font-weight: 600; color: white; margin: 2px;
-}
-
-/* Info card */
-.info-card {
-    background: #1a2a1a; border: 1px solid #2a5a2a; border-radius: 10px;
-    padding: 16px; margin-bottom: 8px;
-}
-.warn-card {
-    background: #2a2a1a; border: 1px solid #5a5a2a; border-radius: 10px;
-    padding: 16px; margin-bottom: 8px;
-}
-
-/* Chat bubbles */
-.chat-user {
-    background: #1e3a5f; border-left: 4px solid #4e79a7;
-    border-radius: 0 12px 12px 0; padding: 14px 18px; margin-bottom: 6px;
-}
-.chat-ai {
-    background: #1a2f1a; border-left: 4px solid #59a14f;
-    border-radius: 0 12px 12px 0; padding: 14px 18px; margin-bottom: 6px;
-}
-.chat-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase;
-              letter-spacing: 1px; margin-bottom: 6px; }
-.chat-user .chat-label { color: #7aabef; }
-.chat-ai   .chat-label { color: #7acf8a; }
-
-/* Status dot */
-.dot-green { color: #59a14f; font-size: 1.1rem; }
-.dot-red   { color: #e15759; font-size: 1.1rem; }
-
-/* Metric card */
-.metric-box {
-    background: #1e1e3a; border-radius: 10px; padding: 16px;
-    text-align: center; border: 1px solid #2a2a5a;
-}
-.metric-val  { font-size: 2rem; font-weight: 700; color: #e0e0ff; }
-.metric-lbl  { font-size: 0.8rem; color: #8888aa; margin-top: 4px; }
-
-/* Tip box */
-.tip-box {
-    background: #1a1a2e; border: 1px dashed #4444aa; border-radius: 8px;
-    padding: 12px 16px; font-size: 0.85rem; color: #9999cc;
-}
-
-/* Skill tag */
-.skill-tag {
-    display: inline-block; background: #2a2a4a; color: #aaaaff;
-    border-radius: 6px; padding: 2px 10px; margin: 2px; font-size: 0.8rem;
-}
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+:root { --ink:#F5F3FF; --muted:#9992B5; --panel:#141120; --line:#29233B; --violet:#8B6DFF; }
+html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+.stApp { background:
+ radial-gradient(circle at 76% -10%,rgba(124,92,252,.16),transparent 31rem),
+ radial-gradient(circle at -8% 40%,rgba(6,182,212,.07),transparent 26rem), #0B0911; color:var(--ink); }
+[data-testid="stSidebar"] { background:#0E0C15; border-right:1px solid #211C30; }
+[data-testid="stSidebar"] .block-container { padding:1.8rem 1.2rem; }
+.block-container { max-width:1440px; padding-top:1.7rem; padding-bottom:4rem; }
+h1,h2,h3 { font-family:'Manrope',sans-serif!important; letter-spacing:-.035em!important; }
+h1 { font-size:2.4rem!important; } h2 { font-size:1.45rem!important; }
+.brand { display:flex;align-items:center;gap:11px;font:800 1.18rem Manrope;letter-spacing:-.03em;margin-bottom:3px; }
+.brand-mark { width:31px;height:31px;border-radius:9px;display:grid;place-items:center;
+ background:linear-gradient(145deg,#9A7CFF,#5B35E5);box-shadow:0 8px 24px #6d46e844; }
+.eyebrow { color:#9B82FF;font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase; }
+.hero { padding:1.5rem 0 1.25rem; }
+.hero h1 { margin:.28rem 0 .5rem;font-size:3.25rem!important;line-height:1.04;max-width:840px; }
+.hero h1 span { background:linear-gradient(100deg,#A78BFA,#67E8F9);-webkit-background-clip:text;color:transparent; }
+.hero p { max-width:720px;color:#A8A1BE;font-size:1.05rem;line-height:1.65;margin:0; }
+.status { display:inline-flex;gap:7px;align-items:center;padding:6px 10px;border:1px solid #263A35;
+ background:#10221E;border-radius:999px;color:#86EFAC;font-size:.74rem;font-weight:600; }
+.dot { width:6px;height:6px;border-radius:50%;background:#34D399;box-shadow:0 0 9px #34D399; }
+.metric { min-height:120px;padding:19px 20px;border:1px solid var(--line);border-radius:16px;
+ background:linear-gradient(145deg,rgba(24,20,36,.98),rgba(15,13,23,.98));position:relative;overflow:hidden; }
+.metric:after { content:"";position:absolute;right:-25px;top:-35px;width:90px;height:90px;border-radius:50%;background:#7957f315; }
+.metric-label { color:#8D86A5;font-size:.76rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em; }
+.metric-value { font:800 1.85rem Manrope;margin-top:9px;letter-spacing:-.05em;white-space:nowrap; }
+.metric-sub { color:#716A87;font-size:.73rem;margin-top:3px; }
+.glass { border:1px solid var(--line);border-radius:18px;background:#12101B;padding:20px; }
+.section-head { display:flex;align-items:end;justify-content:space-between;margin:1.9rem 0 .8rem; }
+.section-head h2 { margin:0; }.section-head span { color:#716A87;font-size:.8rem; }
+.doc-card { padding:16px 17px;border:1px solid #282239;border-radius:14px;background:#12101B;margin-bottom:10px; }
+.doc-top { display:flex;justify-content:space-between;gap:10px;align-items:start; }
+.doc-title { font:700 .96rem Manrope;color:#F1EDFF; }.doc-meta { color:#817A98;font-size:.76rem;margin-top:6px; }
+.pill { display:inline-block;padding:4px 8px;border-radius:7px;font-size:.65rem;font-weight:800;letter-spacing:.07em; }
+.skill { display:inline-block;padding:5px 9px;margin:3px;border-radius:7px;background:#211A36;color:#B8A7FF;
+ border:1px solid #382B5E;font-size:.72rem; }
+.answer { padding:20px 22px;border:1px solid #3E3265;border-radius:16px;background:linear-gradient(145deg,#181329,#11101A); }
+.answer-label { color:#A78BFA;font-size:.7rem;font-weight:800;letter-spacing:.12em;margin-bottom:12px; }
+.source { padding:12px 14px;border-left:2px solid #7658E8;background:#14111F;margin:7px 0;border-radius:0 9px 9px 0; }
+.timeline-row { display:grid;grid-template-columns:82px 18px 1fr;gap:12px;min-height:92px; }
+.timeline-year { font:700 .82rem Manrope;color:#A99BF0;padding-top:3px;text-align:right; }
+.timeline-track { position:relative; }.timeline-track:after { content:"";position:absolute;left:8px;top:15px;bottom:-8px;width:1px;background:#33284F; }
+.timeline-dot { width:17px;height:17px;border:4px solid #0B0911;border-radius:50%;position:relative;z-index:2; }
+.timeline-content { padding-bottom:17px; }.timeline-content b { font:700 .92rem Manrope; }.timeline-content p { margin:4px 0;color:#807990;font-size:.76rem; }
+div[data-testid="stButton"] > button { border-radius:10px;border:1px solid #403367;background:#171223;color:#EDE9FE;font-weight:600; }
+div[data-testid="stButton"] > button:hover { border-color:#8B6DFF;color:white;background:#241A3D; }
+div[data-testid="stTabs"] button { font-weight:650;color:#837B9A;padding-left:14px;padding-right:14px; }
+div[data-testid="stTabs"] button[aria-selected="true"] { color:#C4B5FD; }
+[data-testid="stFileUploaderDropzone"] { background:#12101B;border:1px dashed #554483;border-radius:14px; }
+#MainMenu, footer, header { visibility:hidden; }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-# ── API helpers ───────────────────────────────────────────────────────────────
-def api_get(path: str, params: dict | None = None, silent: bool = False) -> Any:
+
+def get(path: str, params: dict | None = None, quiet: bool = False) -> Any:
     try:
-        r = requests.get(f"{API_BASE}{path}", params=params, timeout=30)
-        r.raise_for_status()
-        return r.json()
-    except requests.exceptions.ConnectionError:
-        if not silent:
-            st.error("⚠️ Cannot reach the backend. Make sure you launched the app via **start_memoryverse.bat**.")
-        return None
+        response = requests.get(API + path, params=params, timeout=30)
+        response.raise_for_status()
+        return response.json()
     except Exception as exc:
-        if not silent:
-            st.error(f"API error: {exc}")
+        if not quiet:
+            st.error(f"MemoryVerse backend is unavailable: {exc}")
         return None
 
-def api_post_json(path: str, payload: dict) -> Any:
+
+def post(path: str, payload: dict | None = None, files: Any = None) -> Any:
     try:
-        r = requests.post(f"{API_BASE}{path}", json=payload, timeout=120)
-        r.raise_for_status()
-        return r.json()
-    except requests.exceptions.ConnectionError:
-        st.error("⚠️ Cannot reach the backend. Make sure you launched the app via **start_memoryverse.bat**.")
-        return None
+        response = requests.post(API + path, json=payload, files=files, timeout=180)
+        response.raise_for_status()
+        return response.json()
     except Exception as exc:
-        st.error(f"API error: {exc}")
+        try:
+            message = response.json().get("detail", str(exc))
+        except Exception:
+            message = str(exc)
+        st.error(message)
         return None
 
-def api_post_file(path: str, file_obj, filename: str) -> Any:
-    try:
-        r = requests.post(
-            f"{API_BASE}{path}",
-            files={"file": (filename, file_obj, "application/octet-stream")},
-            timeout=180,
-        )
-        r.raise_for_status()
-        return r.json()
-    except requests.exceptions.ConnectionError:
-        st.error("⚠️ Cannot reach the backend. Make sure you launched the app via **start_memoryverse.bat**.")
-        return None
-    except Exception as exc:
-        st.error(f"Upload error: {exc}")
-        return None
 
-def doc_pill(doc_type: str) -> str:
-    meta = DOC_TYPE_META.get(doc_type, {"color": "#555", "icon": "📄"})
-    return (f'<span class="doc-pill" style="background:{meta["color"]}">'
-            f'{meta["icon"]} {doc_type}</span>')
+def esc(value: Any) -> str:
+    return html.escape(str(value or ""))
 
-def skill_tags(skills: list[str]) -> str:
-    return " ".join(f'<span class="skill-tag">{s}</span>' for s in skills[:12])
 
-# ── Sidebar ───────────────────────────────────────────────────────────────────
+def extracted(doc: dict) -> dict:
+    value = doc.get("extracted_json") or {}
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except Exception:
+            return {}
+    return value
+
+
+def pill(doc_type: str) -> str:
+    color, short = TYPES.get(doc_type, ("#8B849B", "DOC"))
+    return f'<span class="pill" style="color:{color};background:{color}18;border:1px solid {color}44">{short}</span>'
+
+
+def document_card(doc: dict, show_summary: bool = False) -> None:
+    data = extracted(doc)
+    summary = f'<div class="doc-meta">{esc(data.get("summary", ""))[:240]}</div>' if show_summary else ""
+    st.markdown(
+        f"""<div class="doc-card"><div class="doc-top"><div>
+        <div class="doc-title">{esc(doc.get("title"))}</div>
+        <div class="doc-meta">{esc(doc.get("organization") or "Personal record")} · {esc(doc.get("issue_date") or "Date not found")}</div>
+        </div>{pill(doc.get("doc_type", ""))}</div>{summary}</div>""",
+        unsafe_allow_html=True,
+    )
+
+
+health = get("/health", quiet=True)
+online = bool(health)
+documents = get("/documents", quiet=True) or []
+profile = get("/profile", quiet=True) or {}
+graph = get("/graph", quiet=True) or {"nodes": [], "edges": []}
+
 with st.sidebar:
-    st.markdown("## 🧠 MemoryVerse AI")
-    st.caption("Your personal document brain")
-    st.markdown("---")
-
-    # Backend status
-    health = api_get("/health", silent=True)
-    if health:
-        graph_stats = health.get("graph", {})
-        vs_stats    = health.get("vector_store", {})
-        n_docs = graph_stats.get("node_count", 0)
-        n_rels = graph_stats.get("edge_count", 0)
-        st.markdown('<span class="dot-green">●</span> **System online**', unsafe_allow_html=True)
-        st.markdown(f"""
-        <div style="display:flex;gap:12px;margin-top:10px;">
-            <div class="metric-box" style="flex:1">
-                <div class="metric-val">{n_docs}</div>
-                <div class="metric-lbl">Documents</div>
-            </div>
-            <div class="metric-box" style="flex:1">
-                <div class="metric-val">{n_rels}</div>
-                <div class="metric-lbl">Connections</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown(f"<br><small style='color:#666'>AI model: `{vs_stats.get('embed_model','N/A')}`</small>",
-                    unsafe_allow_html=True)
-    else:
-        st.markdown('<span class="dot-red">●</span> **Backend offline**', unsafe_allow_html=True)
-        st.markdown("""
-        <div class="warn-card">
-        <b>How to fix:</b><br>
-        Double-click <code>start_memoryverse.bat</code> in the project folder to start everything.
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("---")
-    st.markdown("### 📖 How it works")
-    st.markdown("""
-    1. **Upload** your documents (PDFs, Word files, images)
-    2. **AI reads** and understands them automatically
-    3. **Timeline** shows your career journey
-    4. **Graph** reveals hidden connections
-    5. **Chat** to ask any question about your docs
-    """)
-    st.markdown("---")
-    st.markdown("""
-    <div class="tip-box">
-    💡 <b>Tip:</b> Start by uploading 3–5 documents — a certificate, a resume, and an internship letter — to see the magic!
-    </div>
-    """, unsafe_allow_html=True)
-
-# ── Hero banner ───────────────────────────────────────────────────────────────
-st.markdown("""
-<div class="hero-banner">
-    <div class="hero-title">🧠 MemoryVerse AI</div>
-    <div class="hero-sub">Upload your certificates, resumes, and project reports —<br>
-    AI organises them, finds hidden connections, and answers your questions.</div>
-    <div class="hero-badge">✨ Powered by local AI — your data never leaves your computer</div>
-</div>
-""", unsafe_allow_html=True)
-
-# Show first-time guide if no documents yet
-if health and health.get("graph", {}).get("node_count", 0) == 0:
-    st.markdown("### 👋 Welcome! Here's how to get started:")
-    c1, c2, c3, c4 = st.columns(4)
-    steps = [
-        ("1", "📤 Upload", "Go to the **Upload** tab and drop in a PDF or Word file — like a certificate or resume."),
-        ("2", "⏳ Wait", "The AI reads and understands your document in about 30–60 seconds."),
-        ("3", "🔍 Explore", "Check the **Timeline** and **Graph** tabs to see your career story come alive."),
-        ("4", "💬 Ask", "Use **Chat Search** to ask things like *\"What are my Python skills?\"*"),
-    ]
-    for col, (num, title, desc) in zip([c1,c2,c3,c4], steps):
-        with col:
-            st.markdown(f"""
-            <div class="step-card">
-                <div class="step-number">{num}</div>
-                <div class="step-title">{title}</div>
-                <div class="step-desc">{desc}</div>
-            </div>
-            """, unsafe_allow_html=True)
-    st.markdown("---")
-
-# ── Tabs ──────────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4 = st.tabs([
-    "📤  Upload Documents",
-    "📅  My Timeline",
-    "🕸️  Connections Map",
-    "💬  Ask AI",
-])
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TAB 1 — UPLOAD
-# ══════════════════════════════════════════════════════════════════════════════
-with tab1:
-    st.markdown("## 📤 Upload Your Documents")
-    st.markdown(
-        "Drop in any personal document below. The AI will **automatically read it, "
-        "identify what type it is, extract key details, and add it to your knowledge base.**"
-    )
-
-    # Supported types visual guide
-    st.markdown("#### What can I upload?")
-    cols = st.columns(len(DOC_TYPE_META))
-    for col, (dtype, meta) in zip(cols, DOC_TYPE_META.items()):
-        with col:
-            st.markdown(f"""
-            <div style="background:{meta['color']}22;border:1px solid {meta['color']}55;
-                        border-radius:10px;padding:12px;text-align:center;">
-                <div style="font-size:1.8rem">{meta['icon']}</div>
-                <div style="font-weight:600;color:#e0e0ff;font-size:0.85rem">{dtype}</div>
-                <div style="font-size:0.72rem;color:#999;margin-top:4px">{meta['desc']}</div>
-            </div>
-            """, unsafe_allow_html=True)
-
+    st.markdown('<div class="brand"><div class="brand-mark">◈</div> MemoryVerse</div>', unsafe_allow_html=True)
+    st.caption("Your story, understood.")
     st.markdown("<br>", unsafe_allow_html=True)
-
-    # Upload method toggle
-    method = st.radio(
-        "Choose how to add a document:",
-        ["📁  Upload a file from my computer", "🌐  Paste a website link (URL)"],
-        horizontal=True,
-        label_visibility="visible",
-    )
+    if online:
+        st.markdown('<div class="status"><span class="dot"></span> Intelligence engine online</div>', unsafe_allow_html=True)
+    else:
+        st.error("Engine offline")
+    st.markdown("### Identity signal")
+    strength = int(profile.get("identity_strength", 0))
+    st.progress(strength / 100, text=f"{strength}% profile completeness")
+    st.caption("Add diverse evidence to strengthen your verified identity.")
     st.markdown("---")
-
-    if "📁" in method:
-        st.markdown("#### 📁 Drop your file below")
-        st.markdown('<div class="tip-box">💡 Supported: PDF, Word (.docx), Images (PNG, JPG). Max recommended size: 10 MB.</div>', unsafe_allow_html=True)
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        uploaded = st.file_uploader(
-            "Drag & drop a file here, or click to browse",
-            type=["pdf","docx","doc","png","jpg","jpeg","tiff","bmp","webp"],
-            label_visibility="collapsed",
-        )
-
-        if uploaded:
-            sz_kb = uploaded.size / 1024
-            sz_str = f"{sz_kb:.0f} KB" if sz_kb < 1024 else f"{sz_kb/1024:.1f} MB"
-            st.markdown(f"""
-            <div class="info-card">
-            📄 <b>{uploaded.name}</b> &nbsp;·&nbsp; {sz_str}<br>
-            <small style="color:#888">Ready to upload — click the button below when ready</small>
-            </div>
-            """, unsafe_allow_html=True)
-
-            if st.button("🚀 Process this document", type="primary", use_container_width=True):
-                with st.status("🤖 AI is reading your document…", expanded=True) as status:
-                    st.write("📖 Extracting text from file…")
-                    result = api_post_file("/ingest", uploaded, uploaded.name)
-                    if result:
-                        st.write("🧠 Identifying document type and details…")
-                        time.sleep(0.5)
-                        st.write("🔗 Finding connections to your other documents…")
-                        time.sleep(0.5)
-                        status.update(label="✅ Document processed successfully!", state="complete")
-
-                if result:
-                    ext = result.get("extracted", {})
-                    meta = DOC_TYPE_META.get(ext.get("doc_type","Academic"), {"color":"#555","icon":"📄"})
-                    st.markdown(f"""
-                    <div style="background:{meta['color']}22;border:2px solid {meta['color']};
-                                border-radius:12px;padding:20px;margin-top:16px;">
-                        <div style="font-size:1.5rem;margin-bottom:8px">{meta['icon']} Document Added!</div>
-                        <div style="font-size:1.1rem;font-weight:700;color:#e0e0ff">{ext.get('title','Untitled')}</div>
-                        <div style="margin-top:4px">{doc_pill(ext.get('doc_type','Academic'))}</div>
-                    </div>
-                    """, unsafe_allow_html=True)
-
-                    st.markdown("<br>", unsafe_allow_html=True)
-                    c1, c2, c3 = st.columns(3)
-                    c1.metric("📅 Date", ext.get("date") or "Not found")
-                    c2.metric("🏢 Organization", ext.get("organization") or "Not found")
-                    c3.metric("🆔 Document ID", f"#{result.get('doc_id','?')}")
-
-                    if ext.get("summary"):
-                        st.markdown("**📝 What the AI understood:**")
-                        st.info(ext["summary"])
-
-                    skills = ext.get("skills", [])
-                    if skills:
-                        st.markdown("**⚡ Skills detected:**")
-                        st.markdown(skill_tags(skills), unsafe_allow_html=True)
-
-    else:  # URL method
-        st.markdown("#### 🌐 Paste a link to a webpage")
-        st.markdown('<div class="tip-box">💡 Works with GitHub profiles, portfolio pages, or any public webpage with text content.</div>', unsafe_allow_html=True)
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        url_val = st.text_input(
-            "Website URL", placeholder="https://github.com/yourname  or  https://yourportfolio.com",
-            label_visibility="collapsed",
-        )
-        if st.button("🌐 Fetch & Process URL", type="primary", use_container_width=True):
-            if not url_val.strip():
-                st.warning("Please paste a URL first.")
-            elif not url_val.startswith(("http://","https://")):
-                st.warning("URLs must start with http:// or https://")
-            else:
-                with st.status("🌐 Fetching webpage…", expanded=True) as status:
-                    st.write("📡 Connecting to website…")
-                    result = api_post_json("/ingest/url", {"url": url_val.strip()})
-                    if result:
-                        st.write("🧠 AI is reading the content…")
-                        time.sleep(0.5)
-                        status.update(label="✅ URL processed!", state="complete")
-                if result:
-                    ext = result.get("extracted", {})
-                    st.success(f"✅ Added: **{ext.get('title','Untitled')}**")
-                    if ext.get("summary"):
-                        st.info(ext["summary"])
-
-    # ── My Documents library ─────────────────────────────────────────────────
+    st.markdown("#### What the AI does")
+    st.caption("01  Extracts facts & entities")
+    st.caption("02  Creates semantic vectors")
+    st.caption("03  Maps evidence relationships")
+    st.caption("04  Answers with citations")
     st.markdown("---")
-    st.markdown("## 📚 My Document Library")
-    docs = api_get("/documents", silent=True)
+    st.caption("PRIVATE BY DESIGN")
+    st.caption("Files and embeddings stay on this device.")
 
-    if not docs:
-        st.markdown("""
-        <div class="warn-card" style="text-align:center;padding:40px;">
-            <div style="font-size:3rem">📭</div>
-            <div style="font-size:1.1rem;color:#cccccc;margin-top:12px">No documents yet</div>
-            <div style="color:#888;margin-top:6px">Upload your first document above to get started!</div>
-        </div>
-        """, unsafe_allow_html=True)
-    else:
-        # Summary row
-        type_counts: dict[str,int] = {}
-        for d in docs:
-            type_counts[d.get("doc_type","Other")] = type_counts.get(d.get("doc_type","Other"),0) + 1
+st.markdown(
+    """<div class="hero"><div class="eyebrow">Intelligent identity layer</div>
+    <h1>Your files are fragments.<br><span>Here, they become a story.</span></h1>
+    <p>MemoryVerse transforms scattered academic and professional evidence into a living,
+    searchable identity—organized automatically and grounded in your original documents.</p></div>""",
+    unsafe_allow_html=True,
+)
 
-        count_cols = st.columns(len(DOC_TYPE_META))
-        for col, (dtype, meta) in zip(count_cols, DOC_TYPE_META.items()):
-            cnt = type_counts.get(dtype, 0)
-            with col:
-                st.markdown(f"""
-                <div class="metric-box" style="border-top:3px solid {meta['color']}">
-                    <div style="font-size:1.4rem">{meta['icon']}</div>
-                    <div class="metric-val" style="font-size:1.6rem">{cnt}</div>
-                    <div class="metric-lbl">{dtype}</div>
-                </div>
-                """, unsafe_allow_html=True)
+tabs = st.tabs(["Overview", "Ask your vault", "Journey", "Connections", "Evidence library", "Add evidence"])
 
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # Search bar
-        search_q = st.text_input("🔍 Search your documents", placeholder="Type a name, skill, or keyword…",
-                                  label_visibility="collapsed")
-        shown_docs = [d for d in docs if not search_q or
-                      search_q.lower() in (d.get("title","") + d.get("organization","") + str(d.get("doc_type",""))).lower()]
-
-        st.caption(f"Showing {len(shown_docs)} of {len(docs)} documents")
-
-        for doc in shown_docs[:20]:
-            meta = DOC_TYPE_META.get(doc.get("doc_type","Academic"), {"color":"#555","icon":"📄"})
-            ext  = doc.get("extracted_json") or {}
-            summary = ext.get("summary","") if isinstance(ext,dict) else ""
-            skills  = ext.get("skills",[])  if isinstance(ext,dict) else []
-
-            with st.expander(
-                f"{meta['icon']} **{doc.get('title','Untitled')}**  ·  "
-                f"{doc.get('organization') or 'No org'}  ·  {doc.get('issue_date') or 'No date'}"
-            ):
-                lc, rc = st.columns([3,1])
-                with lc:
-                    if summary:
-                        st.markdown(f"**Summary:** {summary}")
-                    if skills:
-                        st.markdown("**Skills:** " + skill_tags(skills), unsafe_allow_html=True)
-                    st.caption(f"File: {doc.get('file_path') or 'URL'} · Added: {doc.get('created_at','')[:10]}")
-                with rc:
-                    st.markdown(doc_pill(doc.get("doc_type","Academic")), unsafe_allow_html=True)
-                    st.caption(f"ID #{doc.get('id')}")
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TAB 2 — TIMELINE
-# ══════════════════════════════════════════════════════════════════════════════
-with tab2:
-    st.markdown("## 📅 My Career Timeline")
-    st.markdown(
-        "Every document you've uploaded is placed on this timeline. "
-        "It's like looking at your **career journey** from start to now."
-    )
-
-    docs_all = api_get("/documents", silent=True)
-
-    if not docs_all:
-        st.markdown("""
-        <div class="warn-card" style="text-align:center;padding:40px;">
-            <div style="font-size:3rem">🗓️</div>
-            <div style="font-size:1.1rem;color:#ccc;margin-top:12px">Your timeline is empty</div>
-            <div style="color:#888;margin-top:6px">
-            Upload some documents with dates (like certificates or internship letters)
-            and they'll appear here automatically.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-    else:
-        import plotly.graph_objects as go
-
-        # Filter strip
-        fc1, fc2 = st.columns([3,1])
-        with fc1:
-            selected_types = st.multiselect(
-                "Show document types:", DOC_TYPES, default=DOC_TYPES,
-                help="Toggle which types of documents appear on the timeline",
-            )
-        with fc2:
-            sort_order = st.selectbox("Sort:", ["Oldest first","Newest first"])
-
-        dated = [d for d in docs_all if d.get("issue_date") and d.get("doc_type") in selected_types]
-        undated = [d for d in docs_all if not d.get("issue_date") and d.get("doc_type") in selected_types]
-
-        if dated:
-            dated.sort(key=lambda d: d.get("issue_date",""), reverse=(sort_order=="Newest first"))
-            fig = go.Figure()
-            for dtype in selected_types:
-                grp = [d for d in dated if d.get("doc_type")==dtype]
-                if not grp: continue
-                meta = DOC_TYPE_META.get(dtype,{"color":"#888","icon":"📄"})
-                hover = [
-                    f"<b>{meta['icon']} {d.get('title','Untitled')}</b><br>"
-                    f"📅 {d.get('issue_date')}<br>"
-                    f"🏢 {d.get('organization') or 'N/A'}<br>"
-                    f"<i>Click for details</i>"
-                    for d in grp
-                ]
-                fig.add_trace(go.Scatter(
-                    x=[d.get("issue_date") for d in grp],
-                    y=[dtype]*len(grp),
-                    mode="markers+text",
-                    name=f"{meta['icon']} {dtype}",
-                    marker=dict(size=22, color=meta["color"],
-                                line=dict(width=2, color="white"), symbol="circle"),
-                    text=[d.get("title","")[:20] for d in grp],
-                    textposition="top center",
-                    hovertext=hover, hoverinfo="text",
-                    textfont=dict(size=9, color="white"),
-                ))
-
-            fig.update_layout(
-                height=400,
-                plot_bgcolor="#0e1117", paper_bgcolor="#0e1117",
-                font=dict(color="white", family="Inter"),
-                xaxis=dict(title="Date", showgrid=True, gridcolor="#2a2a3e", zeroline=False),
-                yaxis=dict(showgrid=True, gridcolor="#2a2a3e"),
-                legend=dict(orientation="h", y=1.12, bgcolor="rgba(0,0,0,0)"),
-                margin=dict(l=10,r=10,t=60,b=40),
-                hoverlabel=dict(bgcolor="#1e1e3a", font_size=13),
-            )
-            st.plotly_chart(fig, use_container_width=True)
-            st.caption("💡 Hover over a dot to see document details · Each dot is one document")
-        else:
-            st.info("No dated documents found for the selected types. Make sure your documents have dates on them.")
-
-        # Stats bar
-        if dated:
-            st.markdown("---")
-            s1, s2, s3, s4 = st.columns(4)
-            s1.metric("📄 Total Documents", len(docs_all))
-            s2.metric("📅 With Dates", len(dated))
-            s3.metric("📌 Without Dates", len(undated))
-            earliest = min(d.get("issue_date","") for d in dated) if dated else "—"
-            s4.metric("🌱 Earliest", earliest)
-
-        # Undated documents list
-        if undated:
-            with st.expander(f"📌 {len(undated)} document(s) without a date"):
-                for d in undated:
-                    meta = DOC_TYPE_META.get(d.get("doc_type","Academic"),{"icon":"📄"})
-                    st.markdown(f"- {meta['icon']} **{d.get('title','Untitled')}** — {d.get('organization') or 'No org'}")
-
-        # Document detail viewer
-        st.markdown("---")
-        st.markdown("### 🔍 View Document Details")
-        st.caption("Select any document from the dropdown to see its full details")
-        opts = {f"{DOC_TYPE_META.get(d.get('doc_type','Academic'),{'icon':'📄'})['icon']} "
-                f"[#{d['id']}] {d.get('title','Untitled')} ({d.get('issue_date','no date')})": d["id"]
-                for d in docs_all}
-        sel = st.selectbox("Choose a document:", list(opts.keys()), label_visibility="collapsed")
-        if sel:
-            detail = api_get(f"/documents/{opts[sel]}", silent=True)
-            if detail:
-                ext = detail.get("extracted_json") or {}
-                dc1, dc2 = st.columns(2)
-                with dc1:
-                    st.markdown(f"**Title:** {detail.get('title','N/A')}")
-                    st.markdown(doc_pill(detail.get("doc_type","Academic")), unsafe_allow_html=True)
-                    st.markdown(f"**Date:** {detail.get('issue_date') or 'Not specified'}")
-                    st.markdown(f"**Organization:** {detail.get('organization') or 'Not specified'}")
-                with dc2:
-                    if isinstance(ext,dict):
-                        if ext.get("summary"):
-                            st.info(ext["summary"])
-                        if ext.get("skills"):
-                            st.markdown("**Skills:** " + skill_tags(ext["skills"]), unsafe_allow_html=True)
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TAB 3 — CONNECTIONS MAP (Knowledge Graph)
-# ══════════════════════════════════════════════════════════════════════════════
-with tab3:
-    st.markdown("## 🕸️ Connections Map")
-    st.markdown(
-        "This map shows how your documents are **connected to each other**. "
-        "For example, a Python certificate connects to a project that used Python. "
-        "**Bigger dots = more connections.**"
-    )
-
-    graph_data = api_get("/graph", silent=True)
-
-    if not graph_data or graph_data.get("node_count", 0) == 0:
-        st.markdown("""
-        <div class="warn-card" style="text-align:center;padding:40px;">
-            <div style="font-size:3rem">🔮</div>
-            <div style="font-size:1.1rem;color:#ccc;margin-top:12px">No connections yet</div>
-            <div style="color:#888;margin-top:6px">
-            Upload at least <b>2 documents</b> and the AI will automatically discover
-            connections between them.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-    else:
-        # Stats
-        n_nodes = graph_data.get("node_count", 0)
-        n_edges = graph_data.get("edge_count", 0)
-        mc1, mc2, mc3, mc4 = st.columns(4)
-        mc1.markdown(f'<div class="metric-box"><div class="metric-val">{n_nodes}</div><div class="metric-lbl">📄 Documents</div></div>', unsafe_allow_html=True)
-        mc2.markdown(f'<div class="metric-box"><div class="metric-val">{n_edges}</div><div class="metric-lbl">🔗 Connections</div></div>', unsafe_allow_html=True)
-
-        nodes = graph_data.get("nodes", [])
-        type_counts: dict[str,int] = {}
-        for n in nodes:
-            t = n.get("doc_type","?")
-            type_counts[t] = type_counts.get(t,0)+1
-        top = sorted(type_counts.items(), key=lambda x:x[1], reverse=True)
-        if top:
-            meta = DOC_TYPE_META.get(top[0][0],{"icon":"📄"})
-            mc3.markdown(f'<div class="metric-box"><div class="metric-val">{meta["icon"]}</div><div class="metric-lbl">Most: {top[0][0]}</div></div>', unsafe_allow_html=True)
-        density = round(graph_data.get("density", 0) * 100, 1) if "density" in graph_data else "—"
-        mc4.markdown(f'<div class="metric-box"><div class="metric-val">{density}%</div><div class="metric-lbl">🌐 Density</div></div>', unsafe_allow_html=True)
-
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # Interactive graph
-        gc1, gc2 = st.columns([1,3])
-        load_graph = gc1.button("🔄 Load / Refresh Map", type="primary", use_container_width=True)
-        gc2.markdown('<div class="tip-box" style="margin-top:4px">💡 Drag nodes around · Hover for details · Scroll to zoom in/out</div>', unsafe_allow_html=True)
-
-        if load_graph or st.session_state.get("graph_loaded"):
-            st.session_state["graph_loaded"] = True
-            with st.spinner("Building your connections map…"):
-                try:
-                    resp = requests.get(f"{API_BASE}/graph/export", timeout=30)
-                    if resp.status_code == 200:
-                        st.components.v1.html(resp.text, height=700, scrolling=False)
-                    else:
-                        st.error("Could not generate the graph.")
-                except Exception as e:
-                    st.error(f"Graph error: {e}")
-        else:
-            st.info("👆 Click **Load / Refresh Map** above to see your connections.")
-
-        # Color legend
-        st.markdown("---")
-        st.markdown("#### 🎨 What the colors mean")
-        leg_cols = st.columns(len(DOC_TYPE_META))
-        for col, (dtype, meta) in zip(leg_cols, DOC_TYPE_META.items()):
-            col.markdown(
-                f'<div style="background:{meta["color"]};border-radius:8px;padding:10px;'
-                f'text-align:center;color:white;font-weight:600;font-size:0.85rem">'
-                f'{meta["icon"]}<br>{dtype}</div>', unsafe_allow_html=True)
-
-        # Connection explorer
-        if graph_data.get("nodes"):
-            st.markdown("---")
-            st.markdown("#### 🔎 Explore a Document's Connections")
-            st.caption("Pick any document to see what it's connected to and why.")
-
-            node_opts = {
-                f"{DOC_TYPE_META.get(n['doc_type'],{'icon':'📄'})['icon']} "
-                f"[#{n['id']}] {n.get('label','?')} — {n.get('doc_type','?')}": n["id"]
-                for n in graph_data["nodes"]
-            }
-            chosen_label = st.selectbox("Select document:", list(node_opts.keys()), label_visibility="collapsed")
-            if chosen_label:
-                chosen_id = node_opts[chosen_label]
-                edges = graph_data.get("edges", [])
-                related = [e for e in edges if e["source"]==chosen_id or e["target"]==chosen_id]
-                node_lkp = {n["id"]: n for n in graph_data["nodes"]}
-
-                if related:
-                    st.success(f"Found **{len(related)} connection(s)** for this document:")
-                    for edge in related:
-                        is_out = edge["source"] == chosen_id
-                        other_id = edge["target"] if is_out else edge["source"]
-                        other = node_lkp.get(other_id, {})
-                        ometa = DOC_TYPE_META.get(other.get("doc_type","Academic"),{"icon":"📄","color":"#555"})
-                        conf = edge.get("confidence", 0)
-                        arrow = "→ connects to" if is_out else "← connected from"
-                        st.markdown(f"""
-                        <div class="info-card">
-                            <b>{arrow}</b> &nbsp;
-                            {ometa['icon']} <b>{other.get('label','?')}</b>
-                            <span style="background:{ometa['color']};color:white;border-radius:10px;
-                                  padding:1px 8px;font-size:0.75rem;margin-left:6px">{other.get('doc_type','?')}</span>
-                            <span style="float:right;color:#888;font-size:0.8rem">
-                                {conf:.0%} confidence</span><br>
-                            <small style="color:#7aabef">Relationship: <b>{edge.get('relation_type','related_to')}</b></small><br>
-                            <small style="color:#888">{edge.get('reasoning','') or 'AI-inferred connection'}</small>
-                        </div>
-                        """, unsafe_allow_html=True)
-                else:
-                    st.info("No connections found yet. Try uploading more related documents!")
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TAB 4 — ASK AI (Chat Search)
-# ══════════════════════════════════════════════════════════════════════════════
-with tab4:
-    st.markdown("## 💬 Ask AI About Your Documents")
-    st.markdown(
-        "Type a question in plain English. The AI will search through all your uploaded documents "
-        "and give you a clear answer — with references to which documents it used."
-    )
-
-    # Example questions as clickable chips
-    st.markdown("#### 💡 Not sure what to ask? Try one of these:")
-    example_qs = [
-        "📋 What certifications do I have?",
-        "🐍 Which projects used Python?",
-        "💼 What did I do during my internship?",
-        "⚡ What are my top skills?",
-        "🏆 List all my achievements",
-        "🏢 Which companies have I worked with?",
+with tabs[0]:
+    cols = st.columns(4)
+    metrics = [
+        ("Evidence", profile.get("documents", 0), "original records preserved"),
+        ("Connections", profile.get("relationships", 0), "AI-mapped relationships"),
+        ("Verified skills", len(profile.get("skills", [])), "with traceable evidence"),
+        ("Journey", profile.get("journey_span", "Building"), "growth across time"),
     ]
-    eq_cols = st.columns(3)
-    for i, eq in enumerate(example_qs):
-        if eq_cols[i % 3].button(eq, use_container_width=True, key=f"eq_{i}"):
-            st.session_state["pending_q"] = eq.split(" ", 1)[1]  # strip emoji
+    for col, (label, value, sub) in zip(cols, metrics):
+        col.markdown(
+            f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{value}</div>'
+            f'<div class="metric-sub">{sub}</div></div>', unsafe_allow_html=True
+        )
 
-    st.markdown("---")
+    left, right = st.columns([1.45, 1], gap="large")
+    with left:
+        st.markdown('<div class="section-head"><h2>Your identity map</h2><span>Evidence by category</span></div>', unsafe_allow_html=True)
+        categories = profile.get("categories", {})
+        if categories:
+            fig = go.Figure(go.Bar(
+                x=list(categories.values()), y=list(categories.keys()), orientation="h",
+                marker=dict(color=[TYPES.get(k, ("#8B6DFF",))[0] for k in categories]),
+                text=list(categories.values()), textposition="outside",
+            ))
+            fig.update_layout(
+                height=310, margin=dict(l=8, r=30, t=12, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#A8A1BE", family="DM Sans"),
+                xaxis=dict(showgrid=False, visible=False), yaxis=dict(showgrid=False, autorange="reversed"),
+                showlegend=False,
+            )
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    with right:
+        st.markdown('<div class="section-head"><h2>Skill constellation</h2><span>ranked by evidence</span></div>', unsafe_allow_html=True)
+        skills = profile.get("skills", [])
+        st.markdown(
+            '<div class="glass">' + "".join(
+                f'<span class="skill">{esc(s["name"])} · {s["evidence"]}</span>' for s in skills
+            ) + "</div>", unsafe_allow_html=True
+        )
+        st.markdown('<div class="section-head"><h2>Recent evidence</h2></div>', unsafe_allow_html=True)
+        for doc in documents[:3]:
+            document_card(doc)
 
-    # Initialize session state
-    if "chat_history" not in st.session_state:
-        st.session_state["chat_history"] = []
-
-    # Input row
-    pending = st.session_state.pop("pending_q", "")
+with tabs[1]:
+    st.markdown("## Ask your entire journey")
+    st.caption("Semantic retrieval finds meaning—not just matching filenames—and every answer links back to evidence.")
+    suggestions = ["What are my strongest skills?", "Show my AI projects", "What is my latest resume?", "How did my internship build on my projects?"]
+    choice_cols = st.columns(4)
+    for col, prompt in zip(choice_cols, suggestions):
+        if col.button(prompt, use_container_width=True):
+            st.session_state.question = prompt
     question = st.text_input(
-        "Your question:",
-        value=pending,
-        placeholder="e.g.  What programming languages do I know?",
-        key="chat_q",
-        label_visibility="collapsed",
+        "Search with natural language", value=st.session_state.get("question", ""),
+        placeholder="Try: Which documents prove my machine learning experience?"
     )
+    if st.button("Ask MemoryVerse", type="primary", disabled=not question):
+        with st.spinner("Tracing meaning across vectors and relationships…"):
+            result = post("/query/json", {"question": question})
+        if result:
+            st.markdown(
+                f'<div class="answer"><div class="answer-label">GROUNDED ANSWER</div>{result["answer"]}</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown("#### Evidence trail")
+            for source in result.get("sources", [])[:5]:
+                score = round(source.get("relevance_score", 0) * 100)
+                st.markdown(
+                    f'<div class="source"><b>[{source["doc_id"]}] {esc(source["title"])}</b>'
+                    f'<div class="doc-meta">{esc(source["doc_type"])} · retrieval confidence {score}%</div></div>',
+                    unsafe_allow_html=True,
+                )
 
-    ac1, ac2 = st.columns([1, 5])
-    ask_btn   = ac1.button("🔍 Ask", type="primary", use_container_width=True)
-    clear_btn = ac2.button("🗑️ Clear conversation", use_container_width=False)
+with tabs[2]:
+    st.markdown("## Your journey, reconstructed")
+    st.caption("Dates extracted from your evidence become a chronological narrative of growth.")
+    timeline = get("/timeline", quiet=True) or []
+    if timeline:
+        for item in reversed(timeline):
+            date = item.get("issue_date") or ""
+            year_match = next((part for part in date.replace(",", " ").split() if part.isdigit() and len(part) == 4), date[:4])
+            color = TYPES.get(item.get("doc_type"), ("#8B6DFF",))[0]
+            st.markdown(
+                f"""<div class="timeline-row"><div class="timeline-year">{esc(year_match)}</div>
+                <div class="timeline-track"><div class="timeline-dot" style="background:{color}"></div></div>
+                <div class="timeline-content"><b>{esc(item.get("title"))}</b>
+                <p>{esc(item.get("doc_type"))} · {esc(item.get("organization") or "Personal milestone")} · {esc(date)}</p></div></div>""",
+                unsafe_allow_html=True,
+            )
+    else:
+        st.info("Add dated evidence to generate your journey.")
 
-    if clear_btn:
-        st.session_state["chat_history"] = []
-        st.rerun()
+with tabs[3]:
+    st.markdown("## The intelligence between documents")
+    st.caption("Each line is an explainable relationship inferred from shared skills, context, and experience.")
+    if graph.get("nodes"):
+        import networkx as nx
+        net = nx.Graph()
+        for node in graph["nodes"]:
+            net.add_node(node["id"], **node)
+        for edge in graph["edges"]:
+            net.add_edge(edge["source"], edge["target"], **edge)
+        positions = nx.spring_layout(net, seed=12, k=1.25)
+        edge_x, edge_y = [], []
+        for a, b in net.edges():
+            x0, y0 = positions[a]; x1, y1 = positions[b]
+            edge_x += [x0, x1, None]; edge_y += [y0, y1, None]
+        traces = [go.Scatter(
+            x=edge_x, y=edge_y, mode="lines", hoverinfo="none",
+            line=dict(width=1, color="#3A3151")
+        )]
+        traces.append(go.Scatter(
+            x=[positions[n][0] for n in net.nodes()], y=[positions[n][1] for n in net.nodes()],
+            mode="markers+text", text=[net.nodes[n].get("label", "")[:22] for n in net.nodes()],
+            textposition="bottom center", textfont=dict(size=9, color="#B7AFCB"),
+            marker=dict(
+                size=[20 + net.degree(n) * 3 for n in net.nodes()],
+                color=[TYPES.get(net.nodes[n].get("doc_type"), ("#8B6DFF",))[0] for n in net.nodes()],
+                line=dict(color="#0B0911", width=3),
+            ),
+            customdata=[[net.nodes[n].get("doc_type"), net.degree(n)] for n in net.nodes()],
+            hovertemplate="<b>%{text}</b><br>%{customdata[0]}<br>%{customdata[1]} connections<extra></extra>",
+        ))
+        fig = go.Figure(traces)
+        fig.update_layout(
+            height=570, margin=dict(l=0, r=0, t=10, b=0), showlegend=False,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            xaxis=dict(visible=False), yaxis=dict(visible=False),
+        )
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+        st.markdown("#### Why these connections exist")
+        for edge in sorted(graph["edges"], key=lambda e: e.get("confidence", 0), reverse=True)[:6]:
+            names = {n["id"]: n["label"] for n in graph["nodes"]}
+            st.markdown(
+                f'<div class="source"><b>{esc(names.get(edge["source"]))} → {esc(names.get(edge["target"]))}</b>'
+                f'<div class="doc-meta">{esc(edge.get("relation_type", "").replace("_", " ").title())} · '
+                f'{round(edge.get("confidence", 0)*100)}% confidence<br>{esc(edge.get("reasoning"))}</div></div>',
+                unsafe_allow_html=True,
+            )
+    else:
+        st.info("Connections emerge after two or more related records are added.")
 
-    if ask_btn and question.strip():
-        with st.spinner("🤖 Searching your documents and thinking…"):
-            resp = api_post_json("/query/json", {"question": question.strip()})
-        if resp:
-            st.session_state["chat_history"].insert(0, {
-                "question": resp.get("question", question),
-                "answer":   resp.get("answer", "No answer returned."),
-                "sources":  resp.get("sources", []),
-                "neighbors": resp.get("graph_neighbors_used", []),
-            })
-            st.rerun()
+with tabs[4]:
+    st.markdown("## Every original, instantly accessible")
+    st.caption("AI metadata enriches your records; it never replaces or modifies the source file.")
+    search = st.text_input("Filter evidence", placeholder="Search title, organization, skill or category")
+    visible = documents
+    if search:
+        found = get(f"/documents/search/{search}", quiet=True)
+        visible = found if found is not None else []
+    filter_col, count_col = st.columns([1, 3])
+    category = filter_col.selectbox("Category", ["All"] + list(TYPES))
+    if category != "All":
+        visible = [doc for doc in visible if doc.get("doc_type") == category]
+    count_col.markdown(f"<br><span class='doc-meta'>{len(visible)} records found</span>", unsafe_allow_html=True)
+    for doc in visible:
+        col, action = st.columns([5, 1])
+        with col:
+            document_card(doc, show_summary=True)
+        with action:
+            file_path = doc.get("file_path") or ""
+            if file_path and not file_path.startswith("http"):
+                try:
+                    content = requests.get(f"{API}/documents/{doc['id']}/download", timeout=20).content
+                    st.download_button("Original", content, file_name=file_path.replace("\\", "/").split("/")[-1], key=f"d{doc['id']}")
+                except Exception:
+                    st.caption("Unavailable")
 
-    # No docs warning
-    docs_check = api_get("/documents", silent=True)
-    if not docs_check:
-        st.markdown("""
-        <div class="warn-card" style="text-align:center;padding:30px;">
-            <div style="font-size:2.5rem">🤔</div>
-            <div style="color:#ccc;margin-top:10px">Nothing to search yet!</div>
-            <div style="color:#888;font-size:0.9rem;margin-top:6px">
-            Go to the <b>Upload Documents</b> tab and add some files first.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-    # Chat history
-    history = st.session_state.get("chat_history", [])
-    if not history and docs_check:
-        st.markdown("""
-        <div style="text-align:center;padding:40px;color:#666;">
-            <div style="font-size:2.5rem">💬</div>
-            <div style="margin-top:10px">Ask your first question above!</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-    for i, chat in enumerate(history):
-        # Question bubble
-        st.markdown(f"""
-        <div class="chat-user">
-            <div class="chat-label">🙋 You asked</div>
-            <div style="color:#e0e0ff;font-size:1rem">{chat['question']}</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # Answer bubble
-        answer_html = chat['answer'].replace('\n','<br>')
-        st.markdown(f"""
-        <div class="chat-ai">
-            <div class="chat-label">🧠 MemoryVerse AI answered</div>
-            <div style="color:#e0e0ff;font-size:0.95rem;line-height:1.6">{answer_html}</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # Sources accordion
-        sources = chat.get("sources", [])
-        if sources:
-            with st.expander(f"📚 View {len(sources)} source document(s) the AI used", expanded=(i==0)):
-                for src in sources:
-                    score = src.get("relevance_score", 0)
-                    color = "#59a14f" if score>=0.7 else ("#f28e2b" if score>=0.4 else "#e15759")
-                    smeta = DOC_TYPE_META.get(src.get("doc_type","Academic"),{"icon":"📄"})
-                    excerpt = src.get("excerpt","")
-                    st.markdown(f"""
-                    <div class="info-card" style="margin-bottom:8px">
-                        <div style="display:flex;justify-content:space-between;align-items:center">
-                            <span>{smeta['icon']} <b>{src.get('title','Untitled')}</b>
-                            {doc_pill(src.get('doc_type','Academic'))}</span>
-                            <span style="color:{color};font-weight:700">{score:.0%} match</span>
-                        </div>
-                        <div style="background:#111;border-radius:4px;height:4px;margin:8px 0">
-                            <div style="background:{color};width:{int(score*100)}%;height:4px;border-radius:4px"></div>
-                        </div>
-                        {f'<div style="color:#888;font-size:0.82rem;margin-top:4px">↳ {excerpt[:180]}…</div>' if excerpt else ''}
-                    </div>
-                    """, unsafe_allow_html=True)
-
-        nbrs = chat.get("neighbors", [])
-        if nbrs:
-            st.caption(f"🕸️ Also pulled in {len(nbrs)} related document(s) via the connections map")
-
-        st.markdown("<hr style='border-color:#2a2a3a;margin:16px 0'>", unsafe_allow_html=True)
+with tabs[5]:
+    st.markdown("## Add evidence. Let AI do the filing.")
+    st.caption("Upload a PDF, Word document, text file, or image. The five-stage pipeline runs automatically.")
+    stages = st.columns(5)
+    for col, (num, label) in zip(stages, [("01","Parse"),("02","Extract"),("03","Embed"),("04","Connect"),("05","Index")]):
+        col.markdown(f'<div class="metric" style="min-height:85px"><div class="metric-label">{num}</div><div style="margin-top:9px;font-weight:700">{label}</div></div>', unsafe_allow_html=True)
+    uploads = st.file_uploader(
+        "Drop your evidence here", type=["pdf", "docx", "txt", "md", "png", "jpg", "jpeg"],
+        accept_multiple_files=True,
+    )
+    if uploads and st.button("Understand and add all", type="primary"):
+        progress = st.progress(0.15, text=f"Reading {len(uploads)} files as one evidence batch…")
+        batch_files = [
+            ("files", (upload.name, upload.getvalue(), upload.type or "application/octet-stream"))
+            for upload in uploads
+        ]
+        result = post("/ingest/batch", files=batch_files)
+        progress.progress(1.0, text="Categorization, embeddings, and relationships complete")
+        if result:
+            for record in result.get("documents", []):
+                data = record["extracted"]
+                st.success(f"{data['title']} → {data['doc_type']} · {len(data.get('skills', []))} skills found")
+            if result.get("failures"):
+                for failure in result["failures"]:
+                    st.warning(f"{failure['filename']}: {failure['error']}")
+            st.info("Your files are now searchable together. Open “Ask your vault” and ask a question.")

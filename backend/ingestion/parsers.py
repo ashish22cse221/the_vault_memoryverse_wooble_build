@@ -236,6 +236,8 @@ def parse_file(path: str) -> str:
         ".pdf": parse_pdf,
         ".docx": parse_docx,
         ".doc": parse_docx,
+        ".txt": lambda file_path: Path(file_path).read_text(encoding="utf-8", errors="ignore"),
+        ".md": lambda file_path: Path(file_path).read_text(encoding="utf-8", errors="ignore"),
     }
 
     image_extensions = {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp", ".gif"}
@@ -247,5 +249,5 @@ def parse_file(path: str) -> str:
     else:
         raise ValueError(
             f"Unsupported file type '{ext}'. "
-            f"Supported: PDF, DOCX, PNG, JPG, JPEG, TIFF, BMP, WEBP"
+            f"Supported: PDF, DOCX, TXT, MD, PNG, JPG, JPEG, TIFF, BMP, WEBP"
         )
